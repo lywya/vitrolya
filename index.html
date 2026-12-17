@@ -1,0 +1,715 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Vitrola</title>
+<meta name="description" content="Um vinil girando com a capa do disco que você está ouvindo no Spotify.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0a0c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Vitrola">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Layout: toca-discos à esquerda (disco + braço), dados da faixa à direita; em pé, empilha. */
+:root{
+  --bg:#0b0a0c;
+  --panel:#151317;
+  --fg:#f2eee8;
+  --muted:#9d978e;
+  --line:rgba(255,255,255,.13);
+  --tint-rgb:224,160,62;               /* muda com a capa */
+  --f-display:'Bricolage Grotesque',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --f-mono:'DM Mono',ui-monospace,Menlo,Consolas,monospace;
+
+  /* geometria do palco, em múltiplos de --s (altura do palco). Largura = 1.12 */
+  --s:min(92vh,52vw);
+  --u:calc(var(--s) / 100);
+  --px:1.03;  --py:.12;                /* pivô do braço */
+  --arm-l:.64;                         /* comprimento do braço */
+  --r-out:.43; --r-in:.21;             /* sulco externo e interno */
+  --arm-rest:88;                       /* ângulo do braço em repouso (graus) */
+  color-scheme:dark;
+}
+@supports (height:1dvh){ :root{ --s:min(92dvh,52vw) } }
+@media (orientation:portrait){
+  :root{ --s:min(80vw,54vh) }
+}
+@media (orientation:portrait) and (min-height:1px){
+  @supports (height:1dvh){ :root{ --s:min(80vw,54dvh) } }
+}
+
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{height:100%;background:var(--bg)}
+body{
+  margin:0;height:100%;background:var(--bg);color:var(--fg);
+  font-family:var(--f-display);overflow:hidden;
+  padding-left:max(16px,env(safe-area-inset-left,0px));
+  padding-right:max(16px,env(safe-area-inset-right,0px));
+  padding-block:max(12px,env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-bottom,0px));
+  -webkit-tap-highlight-color:transparent;touch-action:manipulation;
+  user-select:none;-webkit-user-select:none;
+}
+input{user-select:text;-webkit-user-select:text}
+:focus-visible{outline:2px solid rgb(var(--tint-rgb));outline-offset:3px}
+
+/* fundo: capa desfocada com troca suave */
+.bg{position:fixed;inset:0;z-index:0;overflow:hidden;background:var(--bg)}
+.bg i{position:absolute;inset:-12%;background:center/cover no-repeat;filter:blur(48px) saturate(1.35) brightness(.5);opacity:0;transition:opacity 1.4s ease}
+.bg i.on{opacity:1}
+.bg::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at 38% 50%,rgba(11,10,12,.05),rgba(11,10,12,.78) 78%)}
+
+.app{position:relative;z-index:2;height:100%;display:flex;align-items:center;justify-content:center;gap:clamp(20px,4vw,64px)}
+@media (orientation:portrait){ .app{flex-direction:column;gap:clamp(14px,3vh,32px)} }
+
+/* palco */
+.stage{position:relative;width:calc(var(--s)*1.12);height:var(--s);flex:none}
+.glow{position:absolute;left:calc(var(--s)*-.12);top:calc(var(--s)*-.12);width:calc(var(--s)*1.24);height:calc(var(--s)*1.24);border-radius:50%;
+  background:radial-gradient(circle,rgba(var(--tint-rgb),.30),transparent 62%);opacity:0;transition:opacity 1.6s ease}
+.playing .glow{opacity:1}
+.platter{position:absolute;left:calc(var(--s)*.015);top:calc(var(--s)*.015);width:calc(var(--s)*.97);height:calc(var(--s)*.97);border-radius:50%;
+  background:radial-gradient(circle at 50% 38%,#2c292f,#121014);
+  box-shadow:0 0 0 1px rgba(255,255,255,.07),0 calc(var(--u)*2.5) calc(var(--u)*8) rgba(0,0,0,.72)}
+.record,.sheen{position:absolute;left:calc(var(--s)*.04);top:calc(var(--s)*.04);width:calc(var(--s)*.92);height:calc(var(--s)*.92);border-radius:50%}
+.record{
+  will-change:transform;
+  background:
+    radial-gradient(circle closest-side,transparent 0 63%,rgba(255,255,255,.10) 63.3%,transparent 63.9% 71%,rgba(255,255,255,.09) 71.3%,transparent 71.9% 79%,rgba(255,255,255,.10) 79.3%,transparent 79.9% 87.5%,rgba(255,255,255,.09) 87.8%,transparent 88.4%),
+    repeating-radial-gradient(circle closest-side,#0b0b0d 0 1.2px,#161619 1.2px 2.1px,#0a0a0c 2.1px 3.2px),
+    #09090a;
+  box-shadow:inset 0 0 0 calc(var(--u)*.7) #060607,inset 0 0 0 calc(var(--u)*.9) rgba(255,255,255,.05);
+}
+.scratch{position:absolute;inset:0;border-radius:50%;
+  background:conic-gradient(from 12deg,rgba(255,255,255,.10) 0 .4deg,transparent .4deg 151deg,rgba(255,255,255,.06) 151deg 151.3deg,transparent 151.3deg 360deg)}
+.label{position:absolute;inset:31%;border-radius:50%;overflow:hidden;
+  background:radial-gradient(circle at 40% 35%,#4a3d2e,#1c1712);
+  box-shadow:0 0 0 calc(var(--u)*.5) rgba(0,0,0,.6),inset 0 0 0 1px rgba(255,255,255,.14)}
+.label img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 1s ease}
+.label img.on{opacity:1}
+.label-text{position:absolute;inset:0;display:grid;place-content:center;text-align:center;font:500 calc(var(--u)*1.5)/1.5 var(--f-mono);letter-spacing:.16em;color:rgba(255,235,205,.7)}
+.label.has-cover .label-text{display:none}
+.spindle{position:absolute;left:50%;top:50%;width:calc(var(--u)*2.6);height:calc(var(--u)*2.6);transform:translate(-50%,-50%);border-radius:50%;
+  background:radial-gradient(circle at 35% 30%,#efece6,#8d8982 55%,#55524d);box-shadow:0 0 0 calc(var(--u)*.7) rgba(8,8,9,.9)}
+.sheen{pointer-events:none;mix-blend-mode:screen;
+  background:conic-gradient(from 24deg,transparent 0 6%,rgba(255,255,255,.13) 11%,transparent 17%,transparent 50%,rgba(255,255,255,.10) 61%,transparent 67%,transparent 100%);
+  -webkit-mask:radial-gradient(circle closest-side,rgba(0,0,0,.35) 0 38%,#000 40%);mask:radial-gradient(circle closest-side,rgba(0,0,0,.35) 0 38%,#000 40%)}
+
+/* braço */
+.arm-wrap{position:absolute;inset:0;pointer-events:none;filter:drop-shadow(0 calc(var(--u)*1.2) calc(var(--u)*1.5) rgba(0,0,0,.55))}
+.arm-rest{position:absolute;left:calc(var(--s)*1.04);top:calc(var(--s)*.69);width:calc(var(--s)*.03);height:calc(var(--s)*.08);border-radius:calc(var(--u)*1.2);background:linear-gradient(#3b3834,#1c1b19)}
+.arm-base{position:absolute;left:calc(var(--s)*(var(--px) - .05));top:calc(var(--s)*(var(--py) - .05));width:calc(var(--s)*.1);height:calc(var(--s)*.1);border-radius:50%;
+  background:radial-gradient(circle at 35% 30%,#dcd8d0,#8f8a82 45%,#4b4843)}
+.arm{position:absolute;left:calc(var(--s)*var(--px));top:calc(var(--s)*var(--py));width:calc(var(--s)*var(--arm-l));height:0;transform-origin:0 0;will-change:transform}
+.arm-rod{position:absolute;left:0;top:calc(var(--s)*-.0075);width:100%;height:calc(var(--s)*.015);border-radius:99px;background:linear-gradient(#f3f0ea,#a29d94 55%,#6a6761)}
+.arm-cw{position:absolute;left:calc(var(--s)*-.105);top:calc(var(--s)*-.027);width:calc(var(--s)*.09);height:calc(var(--s)*.054);border-radius:calc(var(--u)*1.2);background:linear-gradient(#5d5953,#2a2825)}
+.arm-head{position:absolute;left:calc(100% - var(--s)*.075);top:calc(var(--s)*-.02);width:calc(var(--s)*.075);height:calc(var(--s)*.04);
+  border-radius:calc(var(--u)*.6) calc(var(--u)*1.2) calc(var(--u)*1.2) calc(var(--u)*.6);
+  background:linear-gradient(#2e2d2a,#0f0f0e);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
+.arm-head::after{content:"";position:absolute;right:calc(var(--u)*.9);top:50%;width:calc(var(--u)*1.1);height:calc(var(--u)*1.1);transform:translate(50%,-50%);border-radius:50%;
+  background:#59544d;transition:background .6s,box-shadow .6s}
+.playing .arm-head::after{background:rgb(var(--tint-rgb));box-shadow:0 0 calc(var(--u)*1.6) rgba(var(--tint-rgb),.9)}
+.arm-cap{position:absolute;left:calc(var(--s)*(var(--px) - .02));top:calc(var(--s)*(var(--py) - .02));width:calc(var(--s)*.04);height:calc(var(--s)*.04);border-radius:50%;
+  background:radial-gradient(circle at 40% 35%,#4a4743,#12110f)}
+
+/* dados da faixa */
+.info{flex:1 1 0;min-width:0;max-width:34rem;display:flex;flex-direction:column;gap:clamp(10px,1.7vh,18px)}
+@media (orientation:portrait){ .info{flex:none;width:calc(var(--s)*1.12);max-width:100%} }
+.status{display:flex;align-items:center;gap:.7em;font:500 .8rem/1 var(--f-mono);letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.led{width:.65em;height:.65em;border-radius:50%;background:#4a463f;transition:background .5s,box-shadow .5s}
+.playing .led{background:rgb(var(--tint-rgb));box-shadow:0 0 .9em rgba(var(--tint-rgb),.95)}
+.meta{margin:0;font:400 .8rem/1.3 var(--f-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);min-height:1.3em}
+h1{margin:0;font-weight:800;font-size:clamp(1.8rem,3.6vw,3.4rem);line-height:1.03;letter-spacing:-.028em;text-wrap:balance;overflow-wrap:anywhere}
+.artist{margin:0;font-size:clamp(1.05rem,1.9vw,1.55rem);font-weight:500;line-height:1.25;opacity:.92;overflow-wrap:anywhere}
+.album{margin:0;font:400 .85rem/1.35 var(--f-mono);letter-spacing:.04em;color:var(--muted);overflow-wrap:anywhere}
+.prog{margin-top:clamp(6px,1.4vh,16px)}
+.bar{height:4px;border-radius:4px;background:rgba(255,255,255,.14);overflow:hidden}
+.bar i{display:block;height:100%;background:rgb(var(--tint-rgb));transform-origin:left center;transform:scaleX(0)}
+.times{display:flex;justify-content:space-between;margin-top:.6em;font:400 .8rem/1 var(--f-mono);color:var(--muted);font-variant-numeric:tabular-nums}
+.note{margin:0;min-height:1.4em;font-size:.85rem;line-height:1.4;color:#e9b872}
+
+/* botões flutuantes */
+.ui{position:fixed;z-index:6;top:max(12px,env(safe-area-inset-top,0px));right:max(12px,env(safe-area-inset-right,0px));display:flex;gap:10px;transition:opacity .5s}
+.ibtn{width:46px;height:46px;border-radius:50%;border:1px solid var(--line);background:rgba(20,18,22,.6);color:var(--fg);display:grid;place-items:center;padding:0;cursor:pointer;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.ibtn svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ui-hidden .ui{opacity:0;pointer-events:none}
+.ui-hidden{cursor:none}
+
+/* folhas (configuração e menu) */
+.sheet{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:16px;background:rgba(6,5,7,.74);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.card{width:min(34rem,100%);max-height:100%;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:clamp(18px,3vw,30px)}
+.card.narrow{width:min(24rem,100%)}
+.kicker{margin:0 0 6px;font:500 .75rem/1 var(--f-mono);letter-spacing:.2em;color:rgb(var(--tint-rgb))}
+.card h2{margin:0 0 10px;font-size:1.7rem;font-weight:800;letter-spacing:-.02em}
+.lead{margin:0 0 14px;color:var(--muted);line-height:1.5}
+.steps{margin:0 0 16px;padding-left:1.2em;display:grid;gap:10px;line-height:1.45;font-size:.95rem}
+.steps a{color:rgb(var(--tint-rgb))}
+.uri{display:flex;gap:8px;align-items:stretch;margin-top:8px}
+.uri code{flex:1;min-width:0;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;padding:10px 12px;border-radius:10px;background:#0d0c0f;border:1px solid var(--line);font:400 .8rem/1.4 var(--f-mono)}
+.card label{display:block;margin-bottom:6px;font:500 .75rem/1 var(--f-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.field{width:100%;min-height:48px;border-radius:12px;border:1px solid var(--line);background:#0d0c0f;color:var(--fg);padding:0 14px;font:500 16px var(--f-mono)}
+.err{margin:8px 0 0;min-height:1.3em;color:#f0a08a;font-size:.9rem;line-height:1.4}
+.warn{margin:0 0 14px;padding:10px 12px;border-radius:10px;background:rgba(240,160,100,.1);border:1px solid rgba(240,160,100,.3);color:#f2c79c;font-size:.88rem;line-height:1.45}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+.stack{display:grid;gap:10px;margin-top:14px}
+.btn{min-height:48px;padding:0 1.2em;border-radius:12px;border:1px solid var(--line);background:#221f25;color:var(--fg);font:600 1rem var(--f-display);cursor:pointer}
+.btn.primary{background:rgb(var(--tint-rgb));border-color:transparent;color:#18120a}
+.btn.ghost{background:transparent}
+.fine{margin:14px 0 0;font-size:.8rem;color:var(--muted);line-height:1.45}
+
+@media (prefers-reduced-motion:reduce){
+  .bg i,.label img,.glow{transition-duration:.01s}
+}
+</style>
+</head>
+<body>
+<div class="bg" aria-hidden="true"><i id="bgA"></i><i id="bgB"></i></div>
+
+<main class="app">
+  <div class="stage" id="stage" aria-hidden="true">
+    <div class="glow"></div>
+    <div class="platter"></div>
+    <div class="record" id="record">
+      <div class="scratch"></div>
+      <div class="label" id="label">
+        <img id="labA" alt=""><img id="labB" alt="">
+        <span class="label-text">VITROLA<br>33⅓ RPM</span>
+      </div>
+      <div class="spindle"></div>
+    </div>
+    <div class="sheen"></div>
+    <div class="arm-wrap">
+      <div class="arm-rest"></div>
+      <div class="arm-base"></div>
+      <div class="arm" id="arm">
+        <div class="arm-cw"></div>
+        <div class="arm-rod"></div>
+        <div class="arm-head"></div>
+      </div>
+      <div class="arm-cap"></div>
+    </div>
+  </div>
+
+  <section class="info" aria-live="polite">
+    <div class="status"><i class="led"></i><span id="statusTxt">Agulha no repouso</span></div>
+    <p class="meta" id="meta"></p>
+    <h1 id="title">Vitrola</h1>
+    <p class="artist" id="artist"></p>
+    <p class="album" id="album"></p>
+    <div class="prog" aria-hidden="true">
+      <div class="bar"><i id="fill"></i></div>
+      <div class="times"><span id="tEl">0:00</span><span id="tTot">0:00</span></div>
+    </div>
+    <p class="note" id="note" role="status"></p>
+  </section>
+</main>
+
+<div class="ui">
+  <button class="ibtn" id="btnFs" aria-label="Tela cheia" title="Tela cheia">
+    <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+  </button>
+  <button class="ibtn" id="btnMenu" aria-label="Menu" title="Menu">
+    <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>
+  </button>
+</div>
+
+<section class="sheet" id="setup" hidden role="dialog" aria-modal="true" aria-labelledby="setupTitle">
+  <div class="card">
+    <p class="kicker">VITROLA</p>
+    <h2 id="setupTitle">Conecte seu Spotify</h2>
+    <p class="lead">Configuração de uma vez só. Depois, a vitrola acompanha o que você ouve em qualquer aparelho da sua conta.</p>
+    <p class="warn" id="setupWarn" hidden>Esta página precisa estar hospedada num endereço https para o login funcionar. A demonstração funciona em qualquer lugar.</p>
+    <ol class="steps">
+      <li>Em <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a>, crie um app e marque <b>Web API</b>. A conta que cria o app precisa ser Premium.</li>
+      <li>Em <b>Redirect URIs</b>, cole este endereço, exatamente assim:
+        <div class="uri"><code id="uri"></code><button class="btn" id="copyUri" type="button">Copiar</button></div>
+      </li>
+      <li>Copie o <b>Client ID</b> do app e cole abaixo.</li>
+    </ol>
+    <label for="cid">Client ID</label>
+    <input class="field" id="cid" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="32 letras e números">
+    <p class="err" id="setupErr" role="alert"></p>
+    <div class="row">
+      <button class="btn primary" id="connect" type="button">Conectar ao Spotify</button>
+      <button class="btn ghost" id="demoBtn" type="button">Ver demonstração</button>
+    </div>
+    <p class="fine">O Client ID e a sessão ficam salvos só neste aparelho. A vitrola só lê o que está tocando e não controla nada.</p>
+  </div>
+</section>
+
+<section class="sheet" id="menu" hidden role="dialog" aria-modal="true" aria-labelledby="menuTitle">
+  <div class="card narrow">
+    <p class="kicker">VITROLA</p>
+    <h2 id="menuTitle">Menu</h2>
+    <div class="stack">
+      <button class="btn" id="mFs" type="button">Tela cheia</button>
+      <button class="btn" id="mDemo" type="button">Ver demonstração</button>
+      <button class="btn" id="mLogout" type="button">Desconectar do Spotify</button>
+      <button class="btn ghost" id="mClose" type="button">Fechar</button>
+    </div>
+  </div>
+</section>
+
+<script>
+(() => {
+'use strict';
+
+const $ = id => document.getElementById(id);
+const root = document.documentElement;
+const K = { cid:'vitrola.cid', tok:'vitrola.tok', ver:'vitrola.ver', state:'vitrola.state' };
+const SCOPES = 'user-read-currently-playing user-read-playback-state';
+const REDIRECT = location.origin + location.pathname;
+const DEFAULT_TINT = [224,160,62];
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const RPM_DEG = reduceMotion ? 50 : 200;      // 33⅓ rpm = 200°/s
+
+const store = {
+  get(k){ try{ return localStorage.getItem(k) }catch(e){ return null } },
+  set(k,v){ try{ localStorage.setItem(k,v) }catch(e){} },
+  del(k){ try{ localStorage.removeItem(k) }catch(e){} }
+};
+
+/* ---------- estado ---------- */
+const st = {
+  track:null, trackId:null,
+  playing:false, mode:'none',            // none | off | ad | paused | playing
+  progress:0, duration:0, syncAt:0,
+  demo:false, connected:false
+};
+const curMs = now => st.playing ? Math.min(st.duration || Infinity, st.progress + (now - st.syncAt)) : st.progress;
+
+/* ---------- geometria do braço (lê as medidas do CSS) ---------- */
+const cssNum = n => parseFloat(getComputedStyle(root).getPropertyValue(n));
+const G = { px:cssNum('--px'), py:cssNum('--py'), cx:.5, cy:.5, L:cssNum('--arm-l'), rOut:cssNum('--r-out'), rIn:cssNum('--r-in'), rest:cssNum('--arm-rest') };
+function armAngle(f){
+  const r = G.rOut + (G.rIn - G.rOut) * f;
+  const dx = G.cx - G.px, dy = G.cy - G.py, d = Math.hypot(dx, dy);
+  const cosA = (G.L*G.L + d*d - r*r) / (2*G.L*d);
+  const a = Math.acos(Math.max(-1, Math.min(1, cosA)));
+  return (Math.atan2(dy, dx) - a) * 180 / Math.PI;
+}
+/* posição do braço no lado do disco: cada faixa ocupa a sua fatia do lado A ou B */
+function groove(p){
+  const t = st.track;
+  if(!t || t.kind === 'ep' || !t.n || !t.total || t.n > t.total) return p;
+  const half = Math.ceil(t.total / 2), a = t.n <= half;
+  const idx = a ? t.n - 1 : t.n - 1 - half, size = a ? half : (t.total - half) || 1;
+  return Math.min(1, Math.max(0, (idx + p) / size));
+}
+
+/* ---------- laço de animação: disco e braço ---------- */
+const recordEl = $('record'), armEl = $('arm'), fillEl = $('fill'), tEl = $('tEl');
+let rot = 0, omega = 0, armCur = G.rest, last = performance.now(), lastSec = -1;
+function fmt(ms){ const s = Math.max(0, Math.floor(ms/1000)); return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0') }
+function frame(now){
+  const dt = Math.min(.1, (now - last) / 1000); last = now;
+  if(st.demo && st.playing && st.duration && curMs(now) >= st.duration){ st.progress = 0; st.syncAt = now; }
+  const ms = curMs(now);
+  const p = st.duration ? Math.min(1, ms / st.duration) : 0;
+
+  const target = st.playing ? RPM_DEG : 0;
+  omega += (target - omega) * (1 - Math.exp(-dt / (target ? .9 : 1.7)));
+  if(!target && omega < .05) omega = 0;
+  rot = (rot + omega * dt) % 360;
+  recordEl.style.transform = 'rotate(' + rot.toFixed(2) + 'deg)';
+
+  const armTarget = (st.playing && st.track) ? armAngle(groove(p)) : G.rest;
+  armCur += (armTarget - armCur) * (1 - Math.exp(-dt / .5));
+  armEl.style.transform = 'rotate(' + armCur.toFixed(3) + 'deg)';
+
+  fillEl.style.transform = 'scaleX(' + p.toFixed(4) + ')';
+  const sec = Math.floor(ms / 1000);
+  if(sec !== lastSec){ lastSec = sec; tEl.textContent = fmt(ms); }
+  requestAnimationFrame(frame);
+}
+
+/* ---------- capa, cor e textos ---------- */
+const labA = $('labA'), labB = $('labB'), labelEl = $('label'), bgA = $('bgA'), bgB = $('bgB');
+let coverSeq = 0, front = 0;
+
+function loadImg(url){
+  return new Promise((res, rej) => {
+    const i = new Image(); i.crossOrigin = 'anonymous';
+    i.onload = () => res({ img:i, cors:true });
+    i.onerror = () => { const j = new Image(); j.onload = () => res({ img:j, cors:false }); j.onerror = rej; j.src = url; };
+    i.src = url;
+  });
+}
+function hslToRgb(h,s,l){
+  const f = (p,q,t) => { if(t<0)t+=1; if(t>1)t-=1; if(t<1/6)return p+(q-p)*6*t; if(t<1/2)return q; if(t<2/3)return p+(q-p)*(2/3-t)*6; return p; };
+  const q = l<.5 ? l*(1+s) : l+s-l*s, p = 2*l-q;
+  return [f(p,q,h+1/3), f(p,q,h), f(p,q,h-1/3)].map(v => Math.round(v*255));
+}
+function vivid(r,g,b){
+  r/=255; g/=255; b/=255;
+  const mx = Math.max(r,g,b), mn = Math.min(r,g,b), d = mx - mn;
+  if(d < .08) return [226,220,208];
+  let l = (mx+mn)/2, s = l>.5 ? d/(2-mx-mn) : d/(mx+mn), h;
+  h = mx===r ? ((g-b)/d + (g<b?6:0)) : mx===g ? ((b-r)/d + 2) : ((r-g)/d + 4);
+  return hslToRgb(h/6, Math.max(s,.45), Math.min(Math.max(l,.52),.66));
+}
+function dominant(img){
+  try{
+    const c = document.createElement('canvas'); c.width = c.height = 24;
+    const x = c.getContext('2d', { willReadFrequently:true });
+    x.drawImage(img, 0, 0, 24, 24);
+    const d = x.getImageData(0,0,24,24).data;
+    let r=0,g=0,b=0,w=0;
+    for(let i=0;i<d.length;i+=4){
+      const R=d[i], G_=d[i+1], B=d[i+2], mx=Math.max(R,G_,B), mn=Math.min(R,G_,B);
+      const sat=(mx-mn)/(mx||1), lum=(R+G_+B)/3;
+      const wt = .15 + sat*sat*3 + (lum>35 && lum<225 ? .5 : 0);
+      r+=R*wt; g+=G_*wt; b+=B*wt; w+=wt;
+    }
+    return vivid(r/w, g/w, b/w);
+  }catch(e){ return null }
+}
+function setTint(rgb){ root.style.setProperty('--tint-rgb', rgb.join(',')); }
+
+async function setCover(url){
+  const seq = ++coverSeq;
+  if(!url){
+    labelEl.classList.remove('has-cover');
+    labA.classList.remove('on'); labB.classList.remove('on');
+    bgA.classList.remove('on'); bgB.classList.remove('on');
+    setTint(DEFAULT_TINT);
+    return;
+  }
+  try{
+    const { img, cors } = await loadImg(url);
+    if(seq !== coverSeq) return;
+    const nextL = front ? labA : labB, prevL = front ? labB : labA;
+    const nextBg = front ? bgA : bgB, prevBg = front ? bgB : bgA;
+    nextL.src = url;
+    try{ await nextL.decode(); }catch(e){}
+    if(seq !== coverSeq) return;
+    nextBg.style.backgroundImage = 'url("' + url + '")';
+    nextL.classList.add('on'); prevL.classList.remove('on');
+    nextBg.classList.add('on'); prevBg.classList.remove('on');
+    labelEl.classList.add('has-cover');
+    front = 1 - front;
+    setTint((cors && dominant(img)) || DEFAULT_TINT);
+  }catch(e){
+    labelEl.classList.remove('has-cover'); setTint(DEFAULT_TINT);
+  }
+}
+
+const pad = n => String(n).padStart(2,'0');
+function metaText(t){
+  if(t.kind === 'ep') return 'Podcast';
+  if(!t.n) return '';
+  if(t.total && t.n <= t.total){
+    const half = Math.ceil(t.total/2);
+    return 'Lado ' + (t.n <= half ? 'A' : 'B') + ' · Faixa ' + pad(t.n) + ' / ' + pad(t.total);
+  }
+  return 'Faixa ' + pad(t.n);
+}
+function renderTrack(t){
+  $('title').textContent = t.title;
+  $('artist').textContent = t.artist;
+  $('album').textContent = [t.album, t.year].filter(Boolean).join(' · ');
+  $('meta').textContent = metaText(t);
+  $('tTot').textContent = fmt(st.duration);
+  try{ document.title = t.title + ' · ' + t.artist; }catch(e){}
+  setCover(t.cover);
+}
+function renderIdle(title, sub){
+  $('title').textContent = title; $('artist').textContent = sub || '';
+  $('album').textContent = ''; $('meta').textContent = '';
+  $('tTot').textContent = '0:00';
+  try{ document.title = 'Vitrola'; }catch(e){}
+  setCover(null);
+}
+function updateStatus(){
+  document.body.classList.toggle('playing', st.playing && st.mode !== 'none');
+  const m = st.mode, d = st.demo ? 'Demonstração · ' : '';
+  $('statusTxt').textContent =
+    m === 'playing' ? d + 'Tocando' :
+    m === 'paused'  ? d + 'Pausado' :
+    m === 'ad'      ? 'Intervalo comercial' :
+    m === 'off'     ? 'Sem reprodução ativa' : 'Agulha no repouso';
+}
+const note = msg => { $('note').textContent = msg || ''; };
+
+/* ---------- Spotify: PKCE ---------- */
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const randStr = n => { const a = new Uint8Array(n); crypto.getRandomValues(a); return b64u(a); };
+const challenge = async v => b64u(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v)));
+
+async function login(){
+  const cid = $('cid').value.trim();
+  if(!/^[0-9a-f]{32}$/i.test(cid)){ $('setupErr').textContent = 'O Client ID tem 32 letras e números. Confira se copiou inteiro.'; return; }
+  if(!(crypto && crypto.subtle)){ $('setupErr').textContent = 'Este navegador só faz o login em páginas https. Hospede o arquivo e abra pelo endereço https.'; return; }
+  const verifier = randStr(64), state = randStr(16);
+  store.set(K.cid, cid); store.set(K.ver, verifier); store.set(K.state, state);
+  const q = new URLSearchParams({
+    response_type:'code', client_id:cid, scope:SCOPES, redirect_uri:REDIRECT,
+    state, code_challenge_method:'S256', code_challenge: await challenge(verifier)
+  });
+  location.href = 'https://accounts.spotify.com/authorize?' + q;
+}
+async function tokenReq(body){
+  const r = await fetch('https://accounts.spotify.com/api/token', {
+    method:'POST', headers:{ 'Content-Type':'application/x-www-form-urlencoded' }, body:new URLSearchParams(body)
+  });
+  const j = await r.json().catch(() => ({}));
+  if(!r.ok) throw Object.assign(new Error(j.error_description || j.error || 'erro'), { status:r.status, code:j.error });
+  return j;
+}
+function loadTok(){ try{ return JSON.parse(store.get(K.tok)) }catch(e){ return null } }
+function saveTok(j){
+  const old = loadTok() || {};
+  const t = { access:j.access_token, refresh:j.refresh_token || old.refresh, exp:Date.now() + (j.expires_in - 30) * 1000 };
+  store.set(K.tok, JSON.stringify(t)); return t;
+}
+let refreshing = null;
+function refresh(){
+  if(refreshing) return refreshing;
+  const t = loadTok(), cid = store.get(K.cid);
+  if(!t || !t.refresh || !cid) return Promise.reject(Object.assign(new Error('sem sessão'), { status:401 }));
+  refreshing = tokenReq({ client_id:cid, grant_type:'refresh_token', refresh_token:t.refresh })
+    .then(j => saveTok(j).access).finally(() => { refreshing = null; });
+  return refreshing;
+}
+async function getToken(){
+  const t = loadTok();
+  if(!t) throw Object.assign(new Error('sem sessão'), { status:401 });
+  return Date.now() < t.exp ? t.access : refresh();
+}
+async function api(path, retry = true){
+  const tok = await getToken();
+  const r = await fetch('https://api.spotify.com/v1' + path, { headers:{ Authorization:'Bearer ' + tok } });
+  if(r.status === 401 && retry){
+    const t = loadTok(); if(t){ t.exp = 0; store.set(K.tok, JSON.stringify(t)); }
+    return api(path, false);
+  }
+  return r;
+}
+const isAuthErr = e => e && (e.status === 401 || e.code === 'invalid_grant' || e.code === 'invalid_client');
+
+async function handleCallback(){
+  const q = new URLSearchParams(location.search);
+  const code = q.get('code'), err = q.get('error'), state = q.get('state');
+  try{ history.replaceState(null, '', REDIRECT); }catch(e){}
+  if(err){
+    showSetup(err === 'access_denied' ? 'Você cancelou a conexão. Toque em Conectar para tentar de novo.' : 'O Spotify devolveu um erro: ' + err);
+    return;
+  }
+  if(!code || state !== store.get(K.state)){
+    showSetup('A resposta do Spotify não bateu com o pedido. Tente conectar de novo.'); return;
+  }
+  try{
+    const j = await tokenReq({ client_id:store.get(K.cid), grant_type:'authorization_code', code, redirect_uri:REDIRECT, code_verifier:store.get(K.ver) });
+    saveTok(j); store.del(K.ver); store.del(K.state);
+    start();
+  }catch(e){
+    showSetup('Não consegui concluir o login (' + (e.message || 'erro') + '). Confira se o endereço de redirecionamento é idêntico ao cadastrado no painel do Spotify.');
+  }
+}
+
+/* ---------- Spotify: ler o que está tocando ---------- */
+function toTrack(it){
+  if(it.type === 'episode'){
+    const imgs = (it.images && it.images.length) ? it.images : ((it.show && it.show.images) || []);
+    return { id:it.id, kind:'ep', title:it.name, artist:(it.show && (it.show.publisher || it.show.name)) || '',
+      album:(it.show && it.show.name) || '', year:(it.release_date || '').slice(0,4), cover:imgs[0] ? imgs[0].url : null, n:0, total:0 };
+  }
+  const al = it.album || {}, imgs = al.images || [];
+  return { id:it.id || it.uri || it.name, kind:'tr', title:it.name, artist:(it.artists || []).map(a => a.name).join(', '),
+    album:al.name || '', year:(al.release_date || '').slice(0,4), cover:imgs[0] ? imgs[0].url : null,
+    n:it.track_number || 0, total:al.total_tracks || 0 };
+}
+function applyPlayback(d, t0, t1){
+  const now = performance.now();
+  if(!d || !d.item){
+    st.progress = curMs(now); st.syncAt = now; st.playing = false;
+    st.mode = (d && d.currently_playing_type === 'ad') ? 'ad' : 'off';
+    if(!st.track) renderIdle('Nada tocando', 'Dê play no Spotify, em qualquer aparelho. A vitrola acompanha.');
+    updateStatus(); return;
+  }
+  const t = toTrack(d.item);
+  st.duration = d.item.duration_ms || 0;
+  if(t.id !== st.trackId){ st.trackId = t.id; st.track = t; renderTrack(t); }
+  st.progress = d.progress_ms || 0;
+  st.syncAt = (t0 + t1) / 2;
+  st.playing = !!d.is_playing;
+  st.mode = st.playing ? 'playing' : 'paused';
+  updateStatus();
+}
+
+let timer = null, polling = false;
+async function poll(){
+  if(polling || st.demo || !st.connected) return;
+  polling = true;
+  let next = 4000;
+  try{
+    const t0 = performance.now();
+    const r = await api('/me/player/currently-playing?additional_types=episode');
+    const t1 = performance.now();
+    if(r.status === 200){ applyPlayback(await r.json(), t0, t1); note(''); }
+    else if(r.status === 204){ applyPlayback(null); note(''); }
+    else if(r.status === 429){ next = (parseInt(r.headers.get('Retry-After'), 10) || 10) * 1000 + 500; note('O Spotify pediu uma pausa. Volto já.'); }
+    else if(r.status === 403){ next = 30000; note('O Spotify recusou o acesso (403). No painel do app, em User Management, confira se o seu e-mail está cadastrado.'); }
+    else { next = 8000; note('O Spotify respondeu com o erro ' + r.status + '. Tentando de novo.'); }
+  }catch(e){
+    if(isAuthErr(e)){ polling = false; logout('Sua sessão expirou. Conecte de novo.'); return; }
+    next = 6000; note('Sem conexão com o Spotify. Tentando de novo.');
+  }
+  polling = false;
+  if(document.hidden) next = Math.max(next, 15000);
+  else if(st.playing && st.duration){
+    const rem = st.duration - curMs(performance.now());
+    if(rem > 0 && rem < next) next = Math.max(rem + 700, 1200);
+  }
+  clearTimeout(timer); timer = setTimeout(poll, next);
+}
+
+/* ---------- fluxo: conectar, sair, demonstração ---------- */
+function show(el){ el.hidden = false; }
+function hide(el){ el.hidden = true; }
+function resetPlayer(){
+  st.track = null; st.trackId = null; st.playing = false; st.mode = 'none'; st.progress = 0; st.duration = 0;
+  note(''); renderIdle('Vitrola', ''); updateStatus();
+}
+function showSetup(msg){
+  hide($('menu'));
+  $('cid').value = store.get(K.cid) || '';
+  $('setupErr').textContent = msg || '';
+  $('uri').textContent = REDIRECT;
+  $('setupWarn').hidden = location.protocol === 'https:' || /^(127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  show($('setup'));
+}
+function start(){
+  st.demo = false; st.connected = true;
+  hide($('setup')); hide($('menu'));
+  resetPlayer(); renderIdle('Procurando seu disco…', '');
+  keepAwake(); poll();
+}
+function logout(msg){
+  clearTimeout(timer); st.connected = false;
+  store.del(K.tok); store.del(K.ver); store.del(K.state);
+  resetPlayer(); showSetup(msg);
+}
+function demoCover(){
+  const c = document.createElement('canvas'); c.width = c.height = 640;
+  const x = c.getContext('2d');
+  const g = x.createLinearGradient(0,0,0,640);
+  g.addColorStop(0,'#2a1346'); g.addColorStop(.55,'#c2415c'); g.addColorStop(1,'#f4a259');
+  x.fillStyle = g; x.fillRect(0,0,640,640);
+  x.save(); x.beginPath(); x.arc(320,320,150,0,Math.PI*2); x.clip();
+  x.fillStyle = '#ffd58a'; x.fillRect(150,150,340,340);
+  x.fillStyle = '#c2415c';
+  for(let i=0;i<6;i++) x.fillRect(150, 345 + i*24, 340, 3 + i*3);
+  x.restore();
+  x.fillStyle = '#1b0f2e'; x.fillRect(0,420,640,220);
+  for(let i=0;i<8;i++){
+    const w = 260 - i*26;
+    x.fillStyle = 'rgba(255,213,138,' + (.55 - i*.06).toFixed(2) + ')';
+    x.fillRect(320 - w/2, 436 + i*17, w, 5);
+  }
+  x.fillStyle = '#fff3dc'; x.textAlign = 'center';
+  x.font = '800 62px "Bricolage Grotesque", system-ui, sans-serif';
+  x.fillText('MARÉ ALTA', 320, 590);
+  return c.toDataURL('image/jpeg', .9);
+}
+function startDemo(){
+  clearTimeout(timer); st.connected = false; st.demo = true;
+  hide($('setup')); hide($('menu')); note('');
+  const now = performance.now();
+  const t = { id:'demo', kind:'tr', title:'Maré Alta', artist:'Banda Exemplo', album:'Vinil de demonstração', year:'2026', cover:demoCover(), n:3, total:10 };
+  st.duration = 214000; st.track = t; st.trackId = 'demo';
+  st.progress = 38000; st.syncAt = now; st.playing = true; st.mode = 'playing';
+  renderTrack(t); updateStatus(); keepAwake();
+}
+function exitDemo(){
+  st.demo = false; resetPlayer();
+  if(loadTok() && store.get(K.cid)) start(); else showSetup();
+}
+$('stage').addEventListener('click', () => {
+  if(!st.demo) return;
+  const now = performance.now();
+  st.progress = curMs(now); st.syncAt = now;
+  st.playing = !st.playing; st.mode = st.playing ? 'playing' : 'paused';
+  updateStatus();
+});
+
+/* ---------- tela ligada, tela cheia, botões ---------- */
+let wl = null;
+async function keepAwake(){
+  try{
+    if('wakeLock' in navigator && !wl && !document.hidden){
+      wl = await navigator.wakeLock.request('screen');
+      wl.addEventListener('release', () => { wl = null; });
+    }
+  }catch(e){}
+}
+document.addEventListener('visibilitychange', () => {
+  if(document.hidden) return;
+  keepAwake();
+  if(st.connected){ clearTimeout(timer); poll(); }
+});
+addEventListener('pointerdown', keepAwake, { once:true });
+
+const fsReq = root.requestFullscreen || root.webkitRequestFullscreen;
+function toggleFs(){
+  try{
+    if(document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else fsReq.call(root);
+  }catch(e){}
+  hide($('menu'));
+}
+if(!fsReq){ $('btnFs').hidden = true; $('mFs').hidden = true; }
+
+function openMenu(){
+  $('mDemo').textContent = st.demo ? 'Sair da demonstração' : 'Ver demonstração';
+  $('mLogout').hidden = !loadTok();
+  show($('menu'));
+}
+$('btnFs').onclick = toggleFs;
+$('mFs').onclick = toggleFs;
+$('btnMenu').onclick = openMenu;
+$('mClose').onclick = () => hide($('menu'));
+$('menu').addEventListener('click', e => { if(e.target === $('menu')) hide($('menu')); });
+$('mDemo').onclick = () => st.demo ? exitDemo() : startDemo();
+$('mLogout').onclick = () => logout('');
+$('demoBtn').onclick = startDemo;
+$('connect').onclick = login;
+$('cid').addEventListener('keydown', e => { if(e.key === 'Enter') login(); });
+addEventListener('keydown', e => { if(e.key === 'Escape') hide($('menu')); });
+$('copyUri').onclick = async () => {
+  const b = $('copyUri');
+  try{ await navigator.clipboard.writeText(REDIRECT); b.textContent = 'Copiado'; }
+  catch(e){
+    const r = document.createRange(); r.selectNodeContents($('uri'));
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = 'Selecionado';
+  }
+  setTimeout(() => { b.textContent = 'Copiar'; }, 1800);
+};
+
+/* botões somem depois de alguns segundos sem toque */
+let hideT;
+function poke(){
+  document.body.classList.remove('ui-hidden');
+  clearTimeout(hideT);
+  hideT = setTimeout(() => {
+    if($('setup').hidden && $('menu').hidden) document.body.classList.add('ui-hidden');
+  }, 4000);
+}
+['pointermove','pointerdown','keydown'].forEach(ev => addEventListener(ev, poke, { passive:true }));
+
+/* ---------- início ---------- */
+requestAnimationFrame(t => { last = t; requestAnimationFrame(frame); });
+updateStatus(); poke();
+const qs = new URLSearchParams(location.search);
+if(location.hash === '#demo') startDemo();
+else if(qs.has('code') || qs.has('error')) handleCallback();
+else if(loadTok() && store.get(K.cid)) start();
+else showSetup();
+})();
+</script>
+</body>
+</html>
