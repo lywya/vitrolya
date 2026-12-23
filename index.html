@@ -230,7 +230,7 @@ h1{margin:0;font-family:var(--f-display);font-weight:500;font-size:clamp(2rem,4v
         <div class="arm-cw"></div>
         <div class="arm-rod"></div>
         <div class="arm-head"></div>
-        <button class="arm-hit" id="armHit" type="button" aria-label="Agulha. Toque para pausar ou retomar. Arraste para escolher a faixa."></button>
+        <button class="arm-hit" id="armHit" type="button" aria-label="Agulha. Toque para pausar ou retomar. Arraste pelo disco para avançar ou voltar na música."></button>
       </div>
       <div class="arm-cap"></div>
     </div>
@@ -313,7 +313,7 @@ const SCOPES = 'user-read-currently-playing user-read-playback-state ' + CTL_SCO
 const REDIRECT = location.origin + location.pathname;
 const DEFAULT_TINT = [105,88,102], DEFAULT_GLOW = [190,170,184];
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const RPM_DEG = reduceMotion ? 50 : 200;      // 33⅓ rpm = 200°/s
+const RPM_DEG = reduceMotion ? 25 : 60;       // graus por segundo (um disco real a 33⅓ rpm faria 200°/s, mas na tela parece rápido demais)
 const clamp = (v,a,b) => Math.min(b, Math.max(a, v));
 
 const store = {
@@ -349,17 +349,8 @@ function tipRadius(theta){
   return Math.hypot(G.px + G.L*Math.cos(t) - G.cx, G.py + G.L*Math.sin(t) - G.cy);
 }
 
-/* lados A e B: cada faixa ocupa a sua fatia do lado onde está */
-function bandInfo(t){
-  if(!t || t.kind !== 'tr' || !t.albumUri || !t.n || !t.total || t.total < 2 || t.n > t.total || t.disc > 1) return null;
-  const half = Math.ceil(t.total / 2);
-  return t.n <= half ? { start:0, size:half } : { start:half, size:t.total - half };
-}
-function groove(p){
-  const b = bandInfo(st.track);
-  if(!b) return p;
-  return clamp((st.track.n - 1 - b.start + p) / b.size, 0, 1);
-}
+/* a agulha percorre o disco inteiro durante a música: borda = começo, centro = fim */
+const groove = p => p;
 
 /* ---------- agulha: arrastar, tocar ---------- */
 const stageEl = $('stage'), hitEl = $('armHit');
@@ -454,19 +445,6 @@ function jumpTo(ms){
   if(seek) send('PUT', '/me/player/seek?position_ms=' + Math.max(0, Math.round(ms)));
   if(!wasPlaying) send('PUT', '/me/player/play');
 }
-function playTrackNumber(n){
-  const now = performance.now();
-  st.progress = 0; st.syncAt = now; st.playing = true; st.mode = 'playing';
-  updateStatus();
-  if(st.demo){ demoSet(n); return; }
-  send('PUT', '/me/player/play', { context_uri:st.track.albumUri, offset:{ position:n - 1 }, position_ms:0 });
-}
-function nextTrack(){
-  st.armHold = null;
-  if(st.demo){ demoSet(st.track.n + 1); st.playing = true; st.mode = 'playing'; updateStatus(); return; }
-  st.progress = 0; st.syncAt = performance.now();
-  send('POST', '/me/player/next');
-}
 function toggleNeedle(){
   if(!st.demo && !st.track && !st.connected) return;
   if(!allow()) return;
@@ -484,16 +462,7 @@ function dropNeedle(){
   const now = performance.now(), t = st.track;
   if(!t){ toggleNeedle(); return; }
   st.armHold = { theta:drag.theta, until:now + 3000 };
-  const b = bandInfo(t), f = drag.f;
-  if(b){
-    const idx = Math.min(b.size - 1, Math.floor(f * b.size)), off = f * b.size - idx;
-    const target = b.start + idx + 1;
-    if(target === t.n) jumpTo(Math.round(off * st.duration));
-    else playTrackNumber(target);
-  } else {
-    if(f >= .97){ nextTrack(); return; }
-    jumpTo(Math.round(f * st.duration));
-  }
+  jumpTo(Math.round(Math.min(drag.f * st.duration, Math.max(0, st.duration - 1500))));
 }
 
 /* ---------- laço de animação: disco e braço ---------- */
@@ -608,26 +577,13 @@ async function setCover(url, alt){
 }
 
 /* anéis entre as faixas, como num disco de verdade */
-function setBands(t){
-  const el = $('bands'), b = bandInfo(t);
-  if(!b || b.size < 2){ el.style.background = 'none'; return; }
-  const R = .46, stops = [];
-  for(let k = b.size - 1; k >= 1; k--){
-    const p = (G.rOut + (G.rIn - G.rOut) * k / b.size) / R * 100;
-    stops.push('transparent ' + (p-.55).toFixed(2) + '%', 'rgba(0,0,0,.34) ' + (p-.55).toFixed(2) + '%', 'rgba(0,0,0,.34) ' + (p-.12).toFixed(2) + '%',
-      'rgba(255,255,255,.6) ' + (p-.12).toFixed(2) + '%', 'rgba(255,255,255,.6) ' + (p+.32).toFixed(2) + '%', 'transparent ' + (p+.32).toFixed(2) + '%');
-  }
-  el.style.background = 'radial-gradient(circle closest-side,' + stops.join(',') + ')';
-}
+function setBands(){ $('bands').style.background = 'none'; }   // sem anéis: o disco inteiro é uma música
 
 const pad = n => String(n).padStart(2,'0');
 function metaText(t){
   if(t.kind === 'ep') return 'Podcast';
   if(!t.n) return '';
-  if(t.total && t.n <= t.total){
-    const half = Math.ceil(t.total/2);
-    return 'Lado ' + (t.n <= half ? 'A' : 'B') + ' · Faixa ' + pad(t.n) + ' / ' + pad(t.total);
-  }
+  if(t.total && t.n <= t.total) return 'Faixa ' + pad(t.n) + ' / ' + pad(t.total);
   return 'Faixa ' + pad(t.n);
 }
 function renderTrack(t){
@@ -839,7 +795,7 @@ function start(){
   refreshCtlUi();
   if(hasCtl() && !store.get(K.hint)){
     store.set(K.hint, '1');
-    note('Dica: toque na agulha para pausar. Arraste-a para outra faixa do disco para pular.');
+    note('Dica: toque na agulha para pausar. Arraste-a pelo disco para avançar ou voltar na música.');
   }
   keepAwake(); poll();
 }
@@ -890,7 +846,7 @@ async function startDemo(){
   st.playing = true; st.mode = 'playing'; st.armHold = null;
   demoSet(3); st.progress = 38000;
   updateStatus(); keepAwake();
-  note('Experimente: toque na agulha para pausar, ou arraste-a para outra faixa do disco.');
+  note('Experimente: toque na agulha para pausar, ou arraste-a pelo disco para avançar e voltar na música.');
 }
 function exitDemo(){
   st.demo = false; resetPlayer();
